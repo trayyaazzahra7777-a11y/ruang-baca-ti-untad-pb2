@@ -1,0 +1,30 @@
+[
+  {
+    "id": 1,
+    "bookId": 1,
+    "memberId": 1,
+    "loanDate": "2026-11-28T02:00:00.000Z",
+    "dueDate": "2026-12-05T02:00:00.000Z",
+    "returnDate": null,
+    "status": "active",
+    "dueDateHoliday": {
+      "isHoliday": false,
+      "holidayName": null,
+      "sourceStatus": "ok"
+    }
+  },
+  {
+    "id": 2,
+    "bookId": 2,
+    "memberId": 2,
+    "loanDate": "2026-12-04T13:44:23.837Z",
+    "dueDate": "2026-11-28T13:44:23.837Z",
+    "returnDate": null,
+    "status": "active",
+    "dueDateHoliday": {
+      "isHoliday": false,
+      "holidayName": null,
+      "sourceStatus": "ok"
+    }
+  }
+]

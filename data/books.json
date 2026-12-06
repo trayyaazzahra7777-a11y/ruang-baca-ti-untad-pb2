@@ -1,0 +1,101 @@
+[
+  {
+    "id": 1,
+    "isbn": "9780132350884",
+    "title": "Clean Code",
+    "author": "Robert C. Martin",
+    "year": 2008,
+    "category": "Rekayasa Perangkat Lunak",
+    "status": "borrowed"
+  },
+  {
+    "id": 2,
+    "isbn": "9780142410370",
+    "title": "Matilda",
+    "author": "Roald Dahl",
+    "year": 1988,
+    "category": "Fiksi",
+    "status": "borrowed"
+  },
+  {
+    "id": 3,
+    "isbn": "9780201616224",
+    "title": "The Pragmatic Programmer",
+    "author": "Andrew Hunt, David Thomas",
+    "year": 1999,
+    "category": "Rekayasa Perangkat Lunak",
+    "status": "available"
+  },
+  {
+    "id": 4,
+    "isbn": "0997316020",
+    "title": "Computer Science Distilled",
+    "author": "Wladston Ferreira Filho, Raimondo Pictet",
+    "year": 2017,
+    "category": "Teknik Informatika",
+    "status": "available"
+  },
+  {
+    "id": 5,
+    "isbn": "9786020314112",
+    "title": "Bulan",
+    "author": "Tere Liye",
+    "year": 2015,
+    "category": "Fiksi",
+    "status": "available"
+  },
+  {
+    "id": 6,
+    "isbn": "9786020324784",
+    "title": "Hujan",
+    "author": "Tere Liye",
+    "year": 2018,
+    "category": "Fiksi",
+    "status": "available"
+  },
+  {
+    "id": 7,
+    "isbn": "602033211X",
+    "title": "Matahari",
+    "author": "Tere Liye",
+    "year": 2016,
+    "category": "Fiksi",
+    "status": "available"
+  },
+  {
+    "id": 8,
+    "isbn": "198508659X",
+    "title": "Operating Systems",
+    "author": "Remzi H Arpaci-Dusseau, Andrea C Arpaci-Dusseau",
+    "year": 2018,
+    "category": "Teknik Informatika",
+    "status": "available"
+  },
+  {
+    "id": 9,
+    "isbn": "0201896834",
+    "title": "The Art of Computer Programming",
+    "author": "Donald Knuth",
+    "year": 1997,
+    "category": "Teknik Informatika",
+    "status": "available"
+  },
+  {
+    "id": 10,
+    "isbn": "0990582930",
+    "title": "Crafting Interpreters",
+    "author": "Robert Nystrom",
+    "year": 2021,
+    "category": "Rekayasa Perangkat Lunak",
+    "status": "available"
+  },
+  {
+    "id": 11,
+    "isbn": "1627790365",
+    "title": "Algorithms to live by",
+    "author": "Brian Christian, Tom Griffiths, Brian Christian",
+    "year": 2016,
+    "category": "Teknik Informatika",
+    "status": "available"
+  }
+]
