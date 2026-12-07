@@ -20,6 +20,17 @@ if (!TOKEN_SECRET || TOKEN_SECRET.length < 16) {
   process.exit(1);
 }
 
+const OPENLIBRARY_URL = process.env.OPENLIBRARY_URL || 'https://openlibrary.org';
+const NAGER_URL = process.env.NAGER_URL || 'https://date.nager.at';
+const CROSSREF_URL = process.env.CROSSREF_URL || 'https://api.crossref.org';
+const OPENMETEO_URL = process.env.OPENMETEO_URL || 'https://api.open-meteo.com';
+
+// Koordinat Kampus Universitas Tadulako, Palu, Sulawesi Tengah
+const UNTAD_LAT = -0.8364;
+const UNTAD_LON = 119.8936;
+
+const USER_AGENT = 'ruang-baca-ti-untad-kelompok7/2.0 (Universitas Tadulako; mailto:kelompok7.ti@untad.ac.id)';
+const BATAS_WAKTU_MS = 15000;
 const BATAS_BODY = 1024 * 1024;
 
 const DATA_DIR = path.join(__dirname, 'data');
@@ -238,6 +249,190 @@ function idPositif(nilai) {
   return Number.isInteger(nilai) && nilai >= 1;
 }
 
+// ---------- integrasi public API 1: Open Library ----------
+async function panggilOpenLibrary(url) {
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+      signal: AbortSignal.timeout(BATAS_WAKTU_MS)
+    });
+  } catch (err) {
+    throw buatError(502, 'Open Library tidak dapat dihubungi atau melewati batas waktu');
+  }
+  if (!res.ok) {
+    throw buatError(502, `Open Library membalas dengan status ${res.status}`);
+  }
+  try {
+    return await res.json();
+  } catch (err) {
+    throw buatError(502, 'Respons Open Library bukan JSON yang valid');
+  }
+}
+
+function ambilTahun(teks) {
+  const cocok = String(teks || '').match(/(?<!\d)(\d{4})(?!\d)/);
+  if (!cocok) return null;
+  const tahun = Number(cocok[1]);
+  return tahunValid(tahun) ? tahun : null;
+}
+
+async function ambilBukuDariOpenLibrary(isbn) {
+  const kunci = `ISBN:${isbn}`;
+  const url = `${OPENLIBRARY_URL}/api/books?bibkeys=${encodeURIComponent(kunci)}&format=json&jscmd=data`;
+  const hasil = await panggilOpenLibrary(url);
+  const data = hasil[kunci];
+  if (!data || !teksValid(data.title)) {
+    throw buatError(404, `ISBN ${isbn} tidak ditemukan di Open Library`);
+  }
+  const penulis = (data.authors || []).map((a) => a.name).filter(teksValid);
+  return {
+    title: data.title.trim(),
+    author: penulis.length > 0 ? penulis.join(', ') : 'Tidak diketahui',
+    year: ambilTahun(data.publish_date)
+  };
+}
+
+async function cariDiOpenLibrary(kataKunci) {
+  const url =
+    `${OPENLIBRARY_URL}/search.json?q=${encodeURIComponent(kataKunci)}` +
+    '&fields=key,title,author_name,first_publish_year&limit=10';
+  const hasil = await panggilOpenLibrary(url);
+  const docs = Array.isArray(hasil.docs) ? hasil.docs : [];
+  return docs.slice(0, 10).map((d) => ({
+    key: d.key,
+    title: d.title,
+    author: Array.isArray(d.author_name) && d.author_name.length > 0 ? d.author_name.join(', ') : 'Tidak diketahui',
+    year: d.first_publish_year || null
+  }));
+}
+
+// ---------- integrasi public API 2: Nager.Date (Hari Libur Nasional Indonesia) ----------
+async function cekHariLiburNasional(tanggalIso) {
+  const tanggal = tanggalIso.slice(0, 10);
+  const tahun = tanggal.slice(0, 4);
+  const url = `${NAGER_URL}/api/v3/PublicHolidays/${tahun}/ID`;
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(BATAS_WAKTU_MS)
+    });
+    if (!res.ok) {
+      return { isHoliday: null, holidayName: null, sourceStatus: `http_${res.status}` };
+    }
+    const daftar = await res.json();
+    const cocok = Array.isArray(daftar) ? daftar.find((h) => h.date === tanggal) : null;
+    return {
+      isHoliday: Boolean(cocok),
+      holidayName: cocok ? cocok.localName || cocok.name : null,
+      sourceStatus: 'ok'
+    };
+  } catch (err) {
+    return { isHoliday: null, holidayName: null, sourceStatus: 'unavailable' };
+  }
+}
+
+async function ambilLiburBerikutnya() {
+  const url = `${NAGER_URL}/api/v3/NextPublicHolidays/ID`;
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(BATAS_WAKTU_MS)
+    });
+    if (!res.ok) return [];
+    const daftar = await res.json();
+    return Array.isArray(daftar)
+      ? daftar.slice(0, 3).map((h) => ({ date: h.date, name: h.localName || h.name }))
+      : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+// ---------- integrasi public API 3: Crossref (Jurnal Ilmiah + Pagination Aman) ----------
+async function cariJurnalCrossref(kataKunci, jenis = 'journal-article', rows = 5, offset = 0) {
+  const limitRows = Math.min(Math.max(Number(rows) || 5, 1), 10);
+  const safeOffset = Math.min(Math.max(Number(offset) || 0, 0), 100);
+  const filterList = [];
+  if (jenis && jenis !== 'all') filterList.push(`type:${encodeURIComponent(jenis)}`);
+  if (jenis === 'journal-article' || jenis === 'proceedings-article') filterList.push('from-pub-date:2021');
+  const filterBagian = filterList.length > 0 ? `&filter=${filterList.join(',')}` : '';
+  const url =
+    `${CROSSREF_URL}/works?query.bibliographic=${encodeURIComponent(kataKunci)}` +
+    `${filterBagian}&rows=${limitRows}&offset=${safeOffset}&select=DOI,title,author,editor,published,issued,container-title,publisher,type`;
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+      signal: AbortSignal.timeout(BATAS_WAKTU_MS)
+    });
+  } catch (err) {
+    return { items: [], totalResults: 0, sourceStatus: 'unavailable' };
+  }
+  if (!res.ok) {
+    return { items: [], totalResults: 0, sourceStatus: `http_${res.status}` };
+  }
+  try {
+    const json = await res.json();
+    const raw = (json.message && Array.isArray(json.message.items)) ? json.message.items : [];
+    const totalResults = (json.message && Number(json.message['total-results'])) || raw.length;
+    const items = raw.map((item) => {
+      const judul = Array.isArray(item.title) && item.title[0] ? bersihkanEntitasHtml(item.title[0]) : 'Tanpa judul';
+      const penerbit = item.publisher ? bersihkanEntitasHtml(item.publisher) : 'Tidak tercantum';
+      const jurnal = Array.isArray(item['container-title']) && item['container-title'][0]
+        ? bersihkanEntitasHtml(item['container-title'][0])
+        : penerbit;
+      let penulis = '';
+      if (Array.isArray(item.author) && item.author.length > 0) {
+        penulis = item.author.slice(0, 3).map((a) => [a.given, a.family].filter(Boolean).join(' ')).filter(Boolean).join(', ');
+      } else if (Array.isArray(item.editor) && item.editor.length > 0) {
+        penulis = item.editor.slice(0, 3).map((a) => [a.given, a.family].filter(Boolean).join(' ')).filter(Boolean).join(', ') + ' (Ed.)';
+      }
+      const tgl = item.published || item.issued;
+      const tahun = tgl && tgl['date-parts'] && tgl['date-parts'][0]
+        ? tgl['date-parts'][0][0]
+        : null;
+      return {
+        doi: item.DOI || null,
+        url: item.DOI ? `https://doi.org/${item.DOI}` : null,
+        type: item.type || 'unknown',
+        title: judul,
+        authors: penulis ? bersihkanEntitasHtml(penulis) : 'Tidak tercantum',
+        journal: jurnal,
+        publisher: penerbit,
+        year: tahun
+      };
+    });
+    return { items, totalResults, sourceStatus: 'ok' };
+  } catch (err) {
+    return { items: [], totalResults: 0, sourceStatus: 'invalid_json' };
+  }
+}
+
+// ---------- integrasi public API 4: Open-Meteo (Cuaca Kampus Untad Palu) ----------
+async function ambilCuacaUntad() {
+  const url =
+    `${OPENMETEO_URL}/v1/forecast?latitude=${UNTAD_LAT}&longitude=${UNTAD_LON}` +
+    '&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=Asia/Makassar';
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(BATAS_WAKTU_MS)
+    });
+    if (!res.ok) return null;
+    const hasil = await res.json();
+    if (!hasil.current) return null;
+    return {
+      location: 'Kampus Universitas Tadulako, Palu',
+      temperature: hasil.current.temperature_2m,
+      humidity: hasil.current.relative_humidity_2m,
+      windSpeed: hasil.current.wind_speed_10m,
+      time: hasil.current.time
+    };
+  } catch (err) {
+    return null;
+  }
+}
+
 // ---------- versi (v1 vs v2 breaking change) ----------
 function formatBukuVersi(versi, b) {
   if (versi === 'v1') {
@@ -288,16 +483,21 @@ async function buatBukuBaru(input) {
     throw buatError(409, pesanDuplikat);
   }
 
+  const dariOpenLibrary = await ambilBukuDariOpenLibrary(isbn);
+
   const buku = bacaData(FILE_BUKU);
+  if (buku.some((b) => b.isbn === isbn)) {
+    throw buatError(409, pesanDuplikat);
+  }
   const pinjaman = bacaData(FILE_PINJAMAN);
   const idBaru = idBerikutnya(buku.map((b) => b.id), pinjaman.map((p) => p.bookId));
 
   const item = {
     id: idBaru,
     isbn,
-    title: teksValid(input.title) ? input.title.trim() : `Buku ISBN ${isbn}`,
-    author: teksValid(input.author) ? input.author.trim() : 'Tidak diketahui',
-    year: tahunValid(input.year) ? input.year : null,
+    title: dariOpenLibrary.title,
+    author: dariOpenLibrary.author,
+    year: dariOpenLibrary.year,
     category: input.category.trim(),
     status: 'available'
   };
@@ -362,6 +562,15 @@ function daftarBuku(req, res, { url, versi }) {
     data = data.filter((b) => b.status === status);
   }
   kirimJSON(res, 200, data.map((b) => formatBukuVersi(versi, b)));
+}
+
+async function cariBukuOpenLibrary(req, res, { url }) {
+  const kataKunci = (url.searchParams.get('q') || '').trim();
+  if (kataKunci === '') {
+    return kirimError(res, 400, 'Parameter q wajib diisi');
+  }
+  const results = await cariDiOpenLibrary(kataKunci);
+  kirimJSON(res, 200, { query: kataKunci, count: results.length, results });
 }
 
 function detailBuku(req, res, { id, versi }) {
@@ -484,6 +693,42 @@ function hapusAnggota(req, res, { id }) {
   res.end();
 }
 
+// ---------- handler: journals & library-info (Public API 3 & 4) ----------
+async function cariJurnal(req, res, { url }) {
+  const kataKunci = (url.searchParams.get('q') || '').trim();
+  const jenis = (url.searchParams.get('type') || 'journal-article').trim();
+  const rows = Number(url.searchParams.get('rows')) || 5;
+  const offset = Number(url.searchParams.get('offset')) || 0;
+  if (kataKunci === '') {
+    return kirimError(res, 400, 'Parameter q wajib diisi');
+  }
+  const hasil = await cariJurnalCrossref(kataKunci, jenis, rows, offset);
+  kirimJSON(res, 200, {
+    query: kataKunci,
+    source: 'Crossref REST API',
+    sourceStatus: hasil.sourceStatus,
+    offset,
+    totalResults: hasil.totalResults,
+    count: hasil.items.length,
+    results: hasil.items
+  });
+}
+
+async function infoRuangBaca(req, res) {
+  const [cuaca, liburBerikutnya] = await Promise.all([
+    ambilCuacaUntad(),
+    ambilLiburBerikutnya()
+  ]);
+  kirimJSON(res, 200, {
+    name: 'Ruang Baca Jurusan Teknologi Informasi Universitas Tadulako',
+    location: 'Kampus Bumi Tadulako Tondo, Palu, Sulawesi Tengah',
+    openHours: 'Senin - Jumat, 08:00 - 16:00 WITA',
+    weather: cuaca,
+    weatherStatus: cuaca ? 'ok' : 'unavailable',
+    upcomingHolidays: liburBerikutnya
+  });
+}
+
 // ---------- router ----------
 const RUTE_V1 = [
   { pola: /^\/books$/, metode: { GET: { fn: daftarBuku } } },
@@ -498,6 +743,7 @@ const RUTE_V2 = [
       POST: { fn: tambahBuku, roles: ['admin', 'petugas'] }
     }
   },
+  { pola: /^\/books\/search$/, metode: { GET: { fn: cariBukuOpenLibrary } } },
   {
     pola: /^\/books\/([^/]+)$/,
     metode: {
@@ -520,7 +766,9 @@ const RUTE_V2 = [
       PUT: { fn: ubahAnggota, roles: ['admin', 'petugas'] },
       DELETE: { fn: hapusAnggota, roles: ['admin'] }
     }
-  }
+  },
+  { pola: /^\/journals\/search$/, metode: { GET: { fn: cariJurnal } } },
+  { pola: /^\/library-info$/, metode: { GET: { fn: infoRuangBaca } } }
 ];
 
 async function router(req, res) {
