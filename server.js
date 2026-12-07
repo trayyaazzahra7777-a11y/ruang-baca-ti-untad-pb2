@@ -8,6 +8,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { buildSchema, graphql } = require('graphql');
 
 // ---------- konfigurasi ----------
 const PORT = process.env.PORT || 3000;
@@ -32,6 +33,8 @@ const UNTAD_LON = 119.8936;
 const USER_AGENT = 'ruang-baca-ti-untad-kelompok7/2.0 (Universitas Tadulako; mailto:kelompok7.ti@untad.ac.id)';
 const BATAS_WAKTU_MS = 15000;
 const BATAS_BODY = 1024 * 1024;
+const MASA_PINJAM_HARI = 7;
+const DENDA_PER_HARI = 1000;
 
 const DATA_DIR = path.join(__dirname, 'data');
 const FILE_BUKU = path.join(DATA_DIR, 'books.json');
@@ -517,6 +520,69 @@ function hapusBukuById(id) {
   simpanData(FILE_BUKU, buku);
 }
 
+async function buatPinjamanBaru(input) {
+  const bookId = Number(input.bookId);
+  const memberId = Number(input.memberId);
+  const kurang = [];
+  if (!idPositif(bookId)) kurang.push('bookId (wajib, bilangan bulat positif)');
+  if (!idPositif(memberId)) kurang.push('memberId (wajib, bilangan bulat positif)');
+  if (kurang.length > 0) {
+    throw buatError(400, `Validasi gagal, periksa field berikut: ${kurang.join('; ')}`);
+  }
+
+  const buku = bacaData(FILE_BUKU);
+  const item = buku.find((b) => b.id === bookId);
+  if (!item) throw buatError(404, `Buku dengan id ${bookId} tidak ditemukan`);
+
+  const anggota = bacaData(FILE_ANGGOTA).find((m) => m.id === memberId);
+  if (!anggota) throw buatError(404, `Anggota dengan id ${memberId} tidak ditemukan`);
+
+  if (item.status !== 'available') {
+    throw buatError(409, 'Buku sedang dipinjam dan belum dikembalikan');
+  }
+
+  const pinjaman = bacaData(FILE_PINJAMAN);
+  const sekarang = new Date();
+  const batas = new Date(sekarang.getTime() + MASA_PINJAM_HARI * 24 * 60 * 60 * 1000);
+  const dueDateIso = batas.toISOString();
+  const dueDateHoliday = await cekHariLiburNasional(dueDateIso);
+
+  const baru = {
+    id: idBerikutnya(pinjaman.map((p) => p.id)),
+    bookId: item.id,
+    memberId: anggota.id,
+    loanDate: sekarang.toISOString(),
+    dueDate: dueDateIso,
+    returnDate: null,
+    status: 'active',
+    dueDateHoliday
+  };
+  pinjaman.push(baru);
+  item.status = 'borrowed';
+  simpanData(FILE_PINJAMAN, pinjaman);
+  simpanData(FILE_BUKU, buku);
+  return baru;
+}
+
+function kembalikanPinjamanById(id) {
+  const pinjaman = bacaData(FILE_PINJAMAN);
+  const item = pinjaman.find((p) => p.id === id);
+  if (!item) throw buatError(404, `Peminjaman dengan id ${id} tidak ditemukan`);
+  if (item.status === 'returned') {
+    throw buatError(409, 'Peminjaman ini sudah dikembalikan sebelumnya');
+  }
+  item.status = 'returned';
+  item.returnDate = new Date().toISOString();
+
+  const buku = bacaData(FILE_BUKU);
+  const bukuDipinjam = buku.find((b) => b.id === item.bookId);
+  if (bukuDipinjam) bukuDipinjam.status = 'available';
+
+  simpanData(FILE_PINJAMAN, pinjaman);
+  simpanData(FILE_BUKU, buku);
+  return item;
+}
+
 // ---------- handler: login ----------
 async function tanganiLogin(req, res) {
   if (req.method !== 'POST') {
@@ -693,6 +759,53 @@ function hapusAnggota(req, res, { id }) {
   res.end();
 }
 
+// ---------- handler: loans (termasuk perhitungan denda keterlambatan) ----------
+function hitungKeterlambatan(pinjaman) {
+  if (!pinjaman || !pinjaman.dueDate) return { overdueDays: 0, fineAmount: 0 };
+  const batasMs = new Date(pinjaman.dueDate).getTime();
+  const acuanMs = pinjaman.status === 'returned' && pinjaman.returnDate
+    ? new Date(pinjaman.returnDate).getTime()
+    : Date.now();
+  if (Number.isNaN(batasMs) || acuanMs <= batasMs) {
+    return { overdueDays: 0, fineAmount: 0 };
+  }
+  const overdueDays = Math.max(1, Math.floor((acuanMs - batasMs) / (1000 * 60 * 60 * 24)));
+  return { overdueDays, fineAmount: overdueDays * DENDA_PER_HARI };
+}
+
+function formatPinjaman(pinjaman) {
+  const { overdueDays, fineAmount } = hitungKeterlambatan(pinjaman);
+  return { ...pinjaman, overdueDays, fineAmount };
+}
+
+function terlambat(pinjaman) {
+  return pinjaman.status === 'active' && new Date(pinjaman.dueDate) < new Date();
+}
+
+function daftarPinjaman(req, res, { url }) {
+  let data = bacaData(FILE_PINJAMAN);
+  const memberId = url.searchParams.get('memberId');
+  const status = url.searchParams.get('status');
+  const overdue = url.searchParams.get('overdue');
+
+  if (memberId) data = data.filter((p) => String(p.memberId) === memberId.trim());
+  if (status) data = data.filter((p) => p.status === status);
+  if (overdue === 'true') data = data.filter(terlambat);
+  kirimJSON(res, 200, data.map(formatPinjaman));
+}
+
+async function pinjamBuku(req, res, { versi }) {
+  const input = await bacaBodyObjek(req);
+  const baru = await buatPinjamanBaru(input);
+  res.setHeader('Location', `/${versi}/loans/${baru.id}`);
+  kirimJSON(res, 201, formatPinjaman(baru));
+}
+
+function kembalikanBuku(req, res, { id }) {
+  const item = kembalikanPinjamanById(id);
+  kirimJSON(res, 200, formatPinjaman(item));
+}
+
 // ---------- handler: journals & library-info (Public API 3 & 4) ----------
 async function cariJurnal(req, res, { url }) {
   const kataKunci = (url.searchParams.get('q') || '').trim();
@@ -727,6 +840,214 @@ async function infoRuangBaca(req, res) {
     weatherStatus: cuaca ? 'ok' : 'unavailable',
     upcomingHolidays: liburBerikutnya
   });
+}
+
+// ---------- graphql: schema ----------
+const schema = buildSchema(`
+  type Biblio {
+    isbn: String!
+    author: String!
+    year: Int
+  }
+
+  type Book {
+    id: ID!
+    title: String!
+    category: String!
+    available: Boolean!
+    biblio: Biblio!
+  }
+
+  type Member {
+    id: ID!
+    name: String!
+    stambuk: String!
+    loans: [Loan]
+  }
+
+  type DueDateHoliday {
+    isHoliday: Boolean
+    holidayName: String
+    sourceStatus: String
+  }
+
+  type Loan {
+    id: ID!
+    bookId: ID!
+    memberId: ID!
+    loanDate: String!
+    dueDate: String!
+    returnDate: String
+    status: String!
+    overdueDays: Int!
+    fineAmount: Int!
+    dueDateHoliday: DueDateHoliday
+    book: Book
+    member: Member
+  }
+
+  type JournalItem {
+    doi: String
+    url: String
+    type: String
+    title: String!
+    authors: String!
+    journal: String!
+    year: Int
+  }
+
+  type WeatherInfo {
+    location: String!
+    temperature: Float
+    humidity: Int
+    windSpeed: Float
+    time: String
+  }
+
+  type HolidayItem {
+    date: String!
+    name: String!
+  }
+
+  type LibraryInfo {
+    name: String!
+    location: String!
+    openHours: String!
+    weather: WeatherInfo
+    weatherStatus: String!
+    upcomingHolidays: [HolidayItem]
+  }
+
+  type Query {
+    books(category: String, available: Boolean): [Book]
+    book(id: ID!): Book
+    members: [Member]
+    loans(status: String): [Loan]
+    searchJournals(query: String!): [JournalItem]
+    libraryInfo: LibraryInfo
+  }
+
+  type Mutation {
+    createBook(isbn: String!, category: String!): Book
+    createLoan(bookId: ID!, memberId: ID!): Loan
+    returnLoan(id: ID!): Loan
+    deleteBook(id: ID!): Boolean
+  }
+`);
+
+function lengkapiBukuGraphQL(b) {
+  return formatBukuVersi('v2', b);
+}
+
+function lengkapiPinjamanGraphQL(p) {
+  return {
+    ...formatPinjaman(p),
+    book: () => {
+      const b = bacaData(FILE_BUKU).find((x) => x.id === p.bookId);
+      return b ? lengkapiBukuGraphQL(b) : null;
+    },
+    member: () => {
+      const m = bacaData(FILE_ANGGOTA).find((x) => x.id === p.memberId);
+      return m ? lengkapiAnggotaGraphQL(m) : null;
+    }
+  };
+}
+
+function lengkapiAnggotaGraphQL(m) {
+  return {
+    ...m,
+    loans: () =>
+      bacaData(FILE_PINJAMAN)
+        .filter((p) => p.memberId === m.id)
+        .map(lengkapiPinjamanGraphQL)
+  };
+}
+
+// ---------- graphql: resolver ----------
+const resolver = {
+  books: (args) => {
+    let data = bacaData(FILE_BUKU);
+    if (args.category) {
+      const k = args.category.trim().toLowerCase();
+      data = data.filter((b) => b.category.toLowerCase() === k);
+    }
+    if (typeof args.available === 'boolean') {
+      data = data.filter((b) => (b.status === 'available') === args.available);
+    }
+    return data.map(lengkapiBukuGraphQL);
+  },
+  book: (args) => {
+    const item = bacaData(FILE_BUKU).find((b) => b.id === Number(args.id));
+    if (!item) throw new Error(`Buku dengan id ${args.id} tidak ditemukan`);
+    return lengkapiBukuGraphQL(item);
+  },
+  members: () => bacaData(FILE_ANGGOTA).map(lengkapiAnggotaGraphQL),
+  loans: (args) => {
+    let data = bacaData(FILE_PINJAMAN);
+    if (args.status) {
+      data = data.filter((p) => p.status === args.status);
+    }
+    return data.map(lengkapiPinjamanGraphQL);
+  },
+  searchJournals: async (args) => {
+    if (!teksValid(args.query)) throw new Error('Argumen query wajib diisi');
+    const hasil = await cariJurnalCrossref(args.query.trim());
+    return hasil.items;
+  },
+  libraryInfo: async () => {
+    const [cuaca, liburBerikutnya] = await Promise.all([
+      ambilCuacaUntad(),
+      ambilLiburBerikutnya()
+    ]);
+    return {
+      name: 'Ruang Baca Jurusan Teknologi Informasi Universitas Tadulako',
+      location: 'Kampus Bumi Tadulako Tondo, Palu, Sulawesi Tengah',
+      openHours: 'Senin - Jumat, 08:00 - 16:00 WITA',
+      weather: cuaca,
+      weatherStatus: cuaca ? 'ok' : 'unavailable',
+      upcomingHolidays: liburBerikutnya
+    };
+  },
+  createBook: async (args, context) => {
+    wajibRole(context.pengguna, ['admin', 'petugas']);
+    const item = await buatBukuBaru(args);
+    return lengkapiBukuGraphQL(item);
+  },
+  createLoan: async (args, context) => {
+    wajibRole(context.pengguna, ['admin', 'petugas']);
+    const item = await buatPinjamanBaru(args);
+    return lengkapiPinjamanGraphQL(item);
+  },
+  returnLoan: async (args, context) => {
+    wajibRole(context.pengguna, ['admin', 'petugas']);
+    const item = kembalikanPinjamanById(Number(args.id));
+    return lengkapiPinjamanGraphQL(item);
+  },
+  deleteBook: async (args, context) => {
+    wajibRole(context.pengguna, ['admin']);
+    hapusBukuById(Number(args.id));
+    return true;
+  }
+};
+
+// ---------- graphql: handler ----------
+async function tanganiGraphQL(req, res) {
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return kirimError(res, 405, 'Endpoint /graphql hanya menerima method POST');
+  }
+  const pengguna = bacaPengguna(req);
+  const body = await bacaBody(req);
+  if (body === null || typeof body.query !== 'string') {
+    return kirimError(res, 400, 'Body harus berupa JSON yang memiliki field query');
+  }
+  const hasil = await graphql({
+    schema,
+    source: body.query,
+    rootValue: resolver,
+    contextValue: { pengguna }
+  });
+  kirimJSON(res, 200, hasil);
 }
 
 // ---------- router ----------
@@ -767,6 +1088,19 @@ const RUTE_V2 = [
       DELETE: { fn: hapusAnggota, roles: ['admin'] }
     }
   },
+  {
+    pola: /^\/loans$/,
+    metode: {
+      GET: { fn: daftarPinjaman },
+      POST: { fn: pinjamBuku, roles: ['admin', 'petugas'] }
+    }
+  },
+  {
+    pola: /^\/loans\/([^/]+)$/,
+    metode: {
+      PUT: { fn: kembalikanBuku, roles: ['admin', 'petugas'] }
+    }
+  },
   { pola: /^\/journals\/search$/, metode: { GET: { fn: cariJurnal } } },
   { pola: /^\/library-info$/, metode: { GET: { fn: infoRuangBaca } } }
 ];
@@ -801,6 +1135,7 @@ async function router(req, res) {
   console.log(`  aplikasi: ${aplikasi.client}`);
 
   if (jalur === '/login') return tanganiLogin(req, res);
+  if (jalur === '/graphql') return tanganiGraphQL(req, res);
 
   const matchVersi = /^\/(v1|v2)(\/.*)$/.exec(jalur);
   if (!matchVersi) {
