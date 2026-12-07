@@ -1,0 +1,177 @@
+{
+  "info": {
+    "name": "Ruang Baca TI Untad - Kelompok 7 (PB2)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "local_url", "value": "http://localhost:3000" },
+    { "key": "api_key", "value": "untad-ti-postman-b84d1e06" },
+    { "key": "token_petugas", "value": "" },
+    { "key": "token_admin", "value": "" },
+    { "key": "id_buku_baru", "value": "" }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.request.headers.has('x-api-key') && pm.request.name !== 'TC01 Tanpa API Key (401)') {",
+          "  pm.request.headers.add({ key: 'x-api-key', value: pm.collectionVariables.get('api_key') });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "TC01 Tanpa API Key (401)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 401 karena tanpa API key', function () { pm.response.to.have.status(401); });"
+      ] } }],
+      "request": { "method": "GET", "url": "{{local_url}}/v2/books" }
+    },
+    {
+      "name": "TC02 Login Petugas (200)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 200 & token petugas tersimpan', function () {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data.token).to.be.a('string');",
+        "  pm.collectionVariables.set('token_petugas', data.token);",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"username\":\"petugas\",\"password\":\"untad2026\"}" },
+        "url": "{{local_url}}/login"
+      }
+    },
+    {
+      "name": "TC03 Login Admin (200)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 200 & token admin tersimpan', function () {",
+        "  pm.response.to.have.status(200);",
+        "  pm.collectionVariables.set('token_admin', pm.response.json().token);",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"username\":\"admin\",\"password\":\"admin2026\"}" },
+        "url": "{{local_url}}/login"
+      }
+    },
+    {
+      "name": "TC04 GET /v1/books dengan Header Sunset (200)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 200 dan ada header Sunset', function () {",
+        "  pm.response.to.have.status(200);",
+        "  pm.response.to.have.header('Sunset');",
+        "});"
+      ] } }],
+      "request": { "method": "GET", "url": "{{local_url}}/v1/books" }
+    },
+    {
+      "name": "TC05 GET /v2/books Format Baru (200)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 200 dan memakai struktur biblio + available', function () {",
+        "  pm.response.to.have.status(200);",
+        "  const data = pm.response.json();",
+        "  pm.expect(data[0]).to.have.property('available');",
+        "  pm.expect(data[0]).to.have.property('biblio');",
+        "});"
+      ] } }],
+      "request": { "method": "GET", "url": "{{local_url}}/v2/books" }
+    },
+    {
+      "name": "TC06 Tambah Buku Tanpa Token (401)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 401 karena belum login', function () { pm.response.to.have.status(401); });"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"isbn\":\"9780451526538\",\"category\":\"Klasik\"}" },
+        "url": "{{local_url}}/v2/books"
+      }
+    },
+    {
+      "name": "TC07 Tambah Buku dengan Token Petugas via Open Library (201)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 201 dan id disimpan', function () {",
+        "  pm.response.to.have.status(201);",
+        "  const data = pm.response.json();",
+        "  pm.collectionVariables.set('id_buku_baru', data.id);",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token_petugas}}", "type": "string" }] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"isbn\":\"9780451526538\",\"category\":\"Klasik\"}" },
+        "url": "{{local_url}}/v2/books"
+      }
+    },
+    {
+      "name": "TC08 Hapus Buku oleh Petugas Ditolak (403)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 403 karena petugas tidak berhak hapus', function () { pm.response.to.have.status(403); });"
+      ] } }],
+      "request": {
+        "method": "DELETE",
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token_petugas}}", "type": "string" }] },
+        "url": "{{local_url}}/v2/books/{{id_buku_baru}}"
+      }
+    },
+    {
+      "name": "TC09 GET /v2/library-info (Open-Meteo & Nager.Date)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 200 dan memuat info Untad', function () {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.json()).to.have.property('weatherStatus');",
+        "});"
+      ] } }],
+      "request": { "method": "GET", "url": "{{local_url}}/v2/library-info" }
+    },
+    {
+      "name": "TC10 GET /v2/journals/search (Crossref)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 200 dan memuat source Crossref', function () {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.json().source).to.eql('Crossref REST API');",
+        "});"
+      ] } }],
+      "request": { "method": "GET", "url": "{{local_url}}/v2/journals/search?q=software" }
+    },
+    {
+      "name": "TC11 GraphQL Query Argumen & Relasi Loans",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 200 dan query argumen + relasi loans berhasil', function () {",
+        "  pm.response.to.have.status(200);",
+        "  const body = pm.response.json();",
+        "  pm.expect(body.data.book.id).to.eql('1');",
+        "  pm.expect(body.data.loans).to.be.an('array');",
+        "});"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"query\":\"{ book(id: 1) { id title biblio { author } } loans { id status overdueDays fineAmount book { title } member { name stambuk } } }\"}" },
+        "url": "{{local_url}}/graphql"
+      }
+    },
+    {
+      "name": "TC12 Hapus Buku oleh Admin (204)",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Status 204 berhasil dihapus oleh admin', function () { pm.response.to.have.status(204); });"
+      ] } }],
+      "request": {
+        "method": "DELETE",
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token_admin}}", "type": "string" }] },
+        "url": "{{local_url}}/v2/books/{{id_buku_baru}}"
+      }
+    }
+  ]
+}

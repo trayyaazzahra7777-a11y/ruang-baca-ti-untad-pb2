@@ -1,0 +1,815 @@
+openapi: 3.0.3
+info:
+  title: API Ruang Baca TI Universitas Tadulako
+  version: 2.0.0
+  description: >-
+    RESTful API Ruang Baca Jurusan Teknologi Informasi Universitas Tadulako.
+    Seluruh request wajib menyertakan header x-api-key. Operasi ubah dan hapus
+    memerlukan Bearer token dari endpoint POST /login.
+    Disusun oleh Kelompok 7 (Trayya Azzahra Baso, Rahmita Nurainun R. Hambali,
+    Syifa Inayah, Safitri).
+servers:
+  - url: http://localhost:3000
+    description: Server lokal pengembangan
+tags:
+  - name: Login
+  - name: Books
+  - name: Members
+  - name: Loans
+  - name: Academic & Campus Info
+  - name: GraphQL
+  - name: Books v1 (Deprecated)
+security:
+  - ApiKeyAuth: []
+
+paths:
+  /login:
+    post:
+      tags: [Login]
+      summary: Login untuk memperoleh token Bearer JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+
+  /graphql:
+    post:
+      tags: [GraphQL]
+      summary: Endpoint tunggal GraphQL untuk query dan mutation
+      description: >-
+        Mendukung query (books, book, members, loans dengan relasi book & member,
+        searchJournals, libraryInfo) serta mutation (createBook, createLoan,
+        returnLoan, deleteBook) menggunakan aturan otorisasi yang sama dengan REST.
+      security:
+        - ApiKeyAuth: []
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GraphQLRequest'
+      responses:
+        '200':
+          description: Hasil eksekusi query atau mutation GraphQL
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+
+  /v2/books:
+    get:
+      tags: [Books]
+      summary: Membaca daftar buku (format v2)
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: author
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [available, borrowed]
+      responses:
+        '200':
+          description: Daftar buku format v2
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BookV2'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+    post:
+      tags: [Books]
+      summary: Menambah buku baru melalui ISBN (Open Library)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookCreateInput'
+      responses:
+        '201':
+          description: Buku berhasil ditambahkan
+          headers:
+            Location:
+              description: Alamat resource buku baru
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookV2'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+        '409':
+          $ref: '#/components/responses/Konflik'
+        '502':
+          $ref: '#/components/responses/LayananEksternalGagal'
+
+  /v2/books/search:
+    get:
+      tags: [Books]
+      summary: Mencari buku pada Open Library (tidak disimpan)
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            example: clean code
+      responses:
+        '200':
+          description: Hasil pencarian Open Library
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '502':
+          $ref: '#/components/responses/LayananEksternalGagal'
+
+  /v2/books/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 1
+    get:
+      tags: [Books]
+      summary: Membaca detail satu buku (format v2)
+      responses:
+        '200':
+          description: Detail buku format v2
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookV2'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+    put:
+      tags: [Books]
+      summary: Mengubah data buku (admin atau petugas)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookUpdateInput'
+      responses:
+        '200':
+          description: Buku berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookV2'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+    delete:
+      tags: [Books]
+      summary: Menghapus buku (khusus admin)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      responses:
+        '204':
+          description: Buku berhasil dihapus
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+        '409':
+          $ref: '#/components/responses/Konflik'
+
+  /v2/members:
+    get:
+      tags: [Members]
+      summary: Membaca daftar anggota ruang baca
+      responses:
+        '200':
+          description: Daftar anggota
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Member'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+    post:
+      tags: [Members]
+      summary: Menambah anggota baru (admin atau petugas)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberInput'
+      responses:
+        '201':
+          description: Anggota berhasil ditambahkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '409':
+          $ref: '#/components/responses/Konflik'
+
+  /v2/members/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 1
+    get:
+      tags: [Members]
+      summary: Membaca detail satu anggota
+      responses:
+        '200':
+          description: Detail anggota
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+    put:
+      tags: [Members]
+      summary: Mengubah data anggota (admin atau petugas)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberInput'
+      responses:
+        '200':
+          description: Anggota berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+        '409':
+          $ref: '#/components/responses/Konflik'
+    delete:
+      tags: [Members]
+      summary: Menghapus anggota (khusus admin)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      responses:
+        '204':
+          description: Anggota berhasil dihapus
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+        '409':
+          $ref: '#/components/responses/Konflik'
+
+  /v2/loans:
+    get:
+      tags: [Loans]
+      summary: Membaca daftar peminjaman beserta status hari libur dan denda keterlambatan
+      parameters:
+        - name: memberId
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [active, returned]
+        - name: overdue
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['true']
+      responses:
+        '200':
+          description: Daftar peminjaman
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Loan'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+    post:
+      tags: [Loans]
+      summary: Mencatat peminjaman baru dan mengecek hari libur jatuh tempo (Nager.Date)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoanInput'
+      responses:
+        '201':
+          description: Peminjaman berhasil dicatat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loan'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+        '409':
+          $ref: '#/components/responses/Konflik'
+
+  /v2/loans/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 1
+    put:
+      tags: [Loans]
+      summary: Mengembalikan buku yang dipinjam (admin atau petugas)
+      security:
+        - ApiKeyAuth: []
+          BearerAuth: []
+      responses:
+        '200':
+          description: Buku berhasil dikembalikan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Loan'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '403':
+          $ref: '#/components/responses/TidakBerhak'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+        '409':
+          $ref: '#/components/responses/Konflik'
+
+  /v2/journals/search:
+    get:
+      tags: [Academic & Campus Info]
+      summary: Mencari referensi jurnal ilmiah dari Crossref REST API
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            example: software engineering
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            default: journal-article
+            example: journal-article
+        - name: rows
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 5
+            minimum: 1
+            maximum: 10
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+            maximum: 100
+      responses:
+        '200':
+          description: Daftar referensi jurnal ilmiah
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+
+  /v2/library-info:
+    get:
+      tags: [Academic & Campus Info]
+      summary: Informasi ruang baca Untad, cuaca kampus (Open-Meteo), dan libur nasional (Nager.Date)
+      responses:
+        '200':
+          description: Informasi layanan ruang baca
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+
+  /v1/books:
+    get:
+      tags: [Books v1 (Deprecated)]
+      summary: Membaca daftar buku (versi lama v1)
+      description: Dilayani sampai 30 Juni 2027 (header Sunset). Gunakan /v2/books.
+      deprecated: true
+      responses:
+        '200':
+          description: Daftar buku format lama v1
+          headers:
+            Sunset:
+              description: Tanggal berakhirnya dukungan API v1
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BookV1'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+
+  /v1/books/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 1
+    get:
+      tags: [Books v1 (Deprecated)]
+      summary: Membaca detail satu buku (versi lama v1)
+      description: Dilayani sampai 30 Juni 2027 (header Sunset). Gunakan /v2/books/{id}.
+      deprecated: true
+      responses:
+        '200':
+          description: Detail buku format lama v1
+          headers:
+            Sunset:
+              description: Tanggal berakhirnya dukungan API v1
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookV1'
+        '400':
+          $ref: '#/components/responses/TidakValid'
+        '401':
+          $ref: '#/components/responses/TidakDikenali'
+        '404':
+          $ref: '#/components/responses/TidakDitemukan'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Biblio:
+      type: object
+      properties:
+        isbn:
+          type: string
+          example: '9780132350884'
+        author:
+          type: string
+          example: Robert C. Martin
+        year:
+          type: integer
+          nullable: true
+          example: 2008
+    BookV2:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        title:
+          type: string
+          example: Clean Code
+        category:
+          type: string
+          example: Rekayasa Perangkat Lunak
+        available:
+          type: boolean
+          example: true
+        biblio:
+          $ref: '#/components/schemas/Biblio'
+    BookV1:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        isbn:
+          type: string
+          example: '9780132350884'
+        title:
+          type: string
+          example: Clean Code
+        author:
+          type: string
+          example: Robert C. Martin
+        year:
+          type: integer
+          nullable: true
+          example: 2008
+        category:
+          type: string
+          example: Rekayasa Perangkat Lunak
+        status:
+          type: string
+          example: available
+    BookCreateInput:
+      type: object
+      required: [isbn, category]
+      properties:
+        isbn:
+          type: string
+          example: '9780451526538'
+        category:
+          type: string
+          example: Klasik
+    BookUpdateInput:
+      type: object
+      required: [title, author, year, category]
+      properties:
+        title:
+          type: string
+          example: Clean Code (Edisi Revisi)
+        author:
+          type: string
+          example: Robert C. Martin
+        year:
+          type: integer
+          nullable: true
+          example: 2008
+        category:
+          type: string
+          example: Rekayasa Perangkat Lunak
+    Member:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Trayya Azzahra Baso
+        stambuk:
+          type: string
+          example: F5512520100
+    MemberInput:
+      type: object
+      required: [name, stambuk]
+      properties:
+        name:
+          type: string
+          example: Citra Dewi
+        stambuk:
+          type: string
+          example: F5512520903
+    LoanInput:
+      type: object
+      required: [bookId, memberId]
+      properties:
+        bookId:
+          type: integer
+          example: 2
+        memberId:
+          type: integer
+          example: 1
+    DueDateHoliday:
+      type: object
+      properties:
+        isHoliday:
+          type: boolean
+          nullable: true
+          example: false
+        holidayName:
+          type: string
+          nullable: true
+          example: null
+        sourceStatus:
+          type: string
+          example: ok
+    Loan:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        bookId:
+          type: integer
+          example: 1
+        memberId:
+          type: integer
+          example: 1
+        loanDate:
+          type: string
+        dueDate:
+          type: string
+        returnDate:
+          type: string
+          nullable: true
+        status:
+          type: string
+          example: active
+        overdueDays:
+          type: integer
+          example: 0
+        fineAmount:
+          type: integer
+          example: 0
+        dueDateHoliday:
+          $ref: '#/components/schemas/DueDateHoliday'
+    GraphQLRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          example: '{ loans { id status overdueDays fineAmount book { title } member { name stambuk } } }'
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          example: petugas
+        password:
+          type: string
+          example: untad2026
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: integer
+          example: 3600
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Buku dengan id 99 tidak ditemukan
+
+  responses:
+    TidakValid:
+      description: Data atau parameter yang dikirim tidak valid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TidakDikenali:
+      description: API key atau token tidak disertakan, tidak valid, atau kedaluwarsa
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TidakBerhak:
+      description: Role pengguna tidak berhak melakukan tindakan ini
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TidakDitemukan:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Konflik:
+      description: Konflik dengan status data saat ini (duplikat atau sedang dipinjam)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    LayananEksternalGagal:
+      description: Layanan public API eksternal tidak dapat dihubungi atau bermasalah
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
