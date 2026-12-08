@@ -16,7 +16,9 @@
       "script": {
         "type": "text/javascript",
         "exec": [
-          "if (!pm.request.headers.has('x-api-key') && pm.request.name !== 'TC01 Tanpa API Key (401)') {",
+          "if (pm.info.requestName === 'TC01 Tanpa API Key (401)') {",
+          "  pm.request.headers.remove('x-api-key');",
+          "} else if (!pm.request.headers.has('x-api-key')) {",
           "  pm.request.headers.add({ key: 'x-api-key', value: pm.collectionVariables.get('api_key') });",
           "}"
         ]
@@ -93,7 +95,7 @@
       "request": {
         "method": "POST",
         "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": { "mode": "raw", "raw": "{\"isbn\":\"9780451526538\",\"category\":\"Klasik\"}" },
+        "body": { "mode": "raw", "raw": "{\"isbn\":\"9780140328721\",\"category\":\"Fiksi\"}" },
         "url": "{{local_url}}/v2/books"
       }
     },
@@ -110,7 +112,7 @@
         "method": "POST",
         "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token_petugas}}", "type": "string" }] },
         "header": [{ "key": "Content-Type", "value": "application/json" }],
-        "body": { "mode": "raw", "raw": "{\"isbn\":\"9780451526538\",\"category\":\"Klasik\"}" },
+        "body": { "mode": "raw", "raw": "{\"isbn\":\"9780140328721\",\"category\":\"Fiksi\"}" },
         "url": "{{local_url}}/v2/books"
       }
     },
